@@ -243,6 +243,10 @@ router.put('/dirigente/:id/contrasena', auth, async (req, res) => {
       `UPDATE dirigente SET contrasena = $1 WHERE id_dirigente = $2`,
       [hash, id]
     );
+    await pool.query(
+      `DELETE FROM biometric_tokens WHERE id_dirigente = $1`,
+      [id]
+    );
 
     res.json({ message: 'Contraseña actualizada correctamente' });
   } catch (error) {

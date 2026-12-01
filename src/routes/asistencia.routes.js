@@ -229,12 +229,25 @@ router.delete('/asistencia/dirigentes', auth, requerirRol('coordinación', 'coor
   }
 });
 
-/* GET /asistencia/reporte-tribus */
+/* GET /asistencia/reporte-tribus — Top 5 tribus con mejor asistencia */
 router.get('/asistencia/reporte-tribus', auth, async (req, res) => {
   const { desde, hasta } = req.query;
 
   if (!desde || !hasta) {
     return res.status(400).json({ error: 'Se requieren los parámetros "desde" y "hasta"' });
+  }
+
+  if (
+    !/^\d{4}-\d{2}-\d{2}$/.test(desde) ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(hasta) ||
+    isNaN(Date.parse(desde)) ||
+    isNaN(Date.parse(hasta))
+  ) {
+    return res.status(400).json({ error: 'Formato de fecha inválido. Se espera YYYY-MM-DD' });
+  }
+
+  if (desde > hasta) {
+    return res.status(400).json({ error: 'La fecha "desde" no puede ser mayor que "hasta"' });
   }
 
   try {
@@ -243,12 +256,15 @@ router.get('/asistencia/reporte-tribus', auth, async (req, res) => {
       fechas_exo AS (
         SELECT DISTINCT fecha FROM asistencia_exodito
         WHERE fecha BETWEEN $1 AND $2
+          AND estado = 'Presente'
       ),
       presentes_exo AS (
         SELECT e.id_tribu, COUNT(*) AS presentes
         FROM asistencia_exodito ae
         JOIN exodito e ON e.id_exodito = ae.id_exodito
-        WHERE ae.fecha BETWEEN $1 AND $2 AND e.id_tribu IS NOT NULL
+        WHERE ae.fecha BETWEEN $1 AND $2
+          AND ae.estado = 'Presente'
+          AND e.id_tribu IS NOT NULL
         GROUP BY e.id_tribu
       ),
       posibles_exo AS (
@@ -259,22 +275,33 @@ router.get('/asistencia/reporte-tribus', auth, async (req, res) => {
         GROUP BY e.id_tribu
       )
       SELECT
-        t.id_tribu, t.nombre, t.color_hex,
-        COALESCE(pe.presentes, 0) AS total_presentes,
-        COALESCE(poe.posibles, 0) AS total_posibles,
+        t.id_tribu,
+        t.nombre,
+        t.color_hex,
+        COALESCE(pe.presentes, 0)::int AS total_presentes,
+        COALESCE(poe.posibles, 0)::int AS total_posibles,
         CASE
           WHEN COALESCE(poe.posibles, 0) = 0 THEN 0
-          ELSE ROUND(COALESCE(pe.presentes, 0)::numeric / poe.posibles * 100, 1)
+          ELSE ROUND(COALESCE(pe.presentes, 0)::numeric / poe.posibles * 100, 1)::float
         END AS porcentaje
       FROM tribu t
       LEFT JOIN presentes_exo pe ON pe.id_tribu = t.id_tribu
       LEFT JOIN posibles_exo poe ON poe.id_tribu = t.id_tribu
-      ORDER BY t.id_tribu
+      WHERE COALESCE(poe.posibles, 0) > 0
+      ORDER BY porcentaje DESC, total_presentes DESC, t.nombre ASC
+      LIMIT 5
     `, [desde, hasta]);
 
-    res.json(result.rows);
+    const tribus = result.rows.map((row) => ({
+      ...row,
+      total_presentes: Number(row.total_presentes) || 0,
+      total_posibles: Number(row.total_posibles) || 0,
+      porcentaje: Number(row.porcentaje) || 0,
+    }));
+
+    res.json({ tribus, desde, hasta });
   } catch (err) {
-    console.error(err);
+    console.error('Error en reporte-tribus:', err);
     res.status(500).json({ error: 'Error al generar el reporte' });
   }
 });

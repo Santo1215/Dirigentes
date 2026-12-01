@@ -90,12 +90,18 @@ router.get('/comites/mis-permisos', auth, async (req, res) => {
     );
     const comitesConPermiso = comitesPermitidosRes.rows.map(r => r.nombre);
 
+    const comitesMultasRes = await pool.query(
+      `SELECT nombre FROM comite WHERE puede_poner_multas = true ORDER BY nombre ASC`
+    );
+    const comitesConPermisoMultas = comitesMultasRes.rows.map(r => r.nombre);
+
     res.json({
       esCoordinacion: esCoord,
       comite: d.comite || null,
       puede_crear_actividades: esCoord || Boolean(d.puede_crear_actividades),
       puede_poner_multas: esCoord || Boolean(d.puede_poner_multas),
-      comites_con_permiso_actividades: comitesConPermiso
+      comites_con_permiso_actividades: comitesConPermiso,
+      comites_con_permiso_multas: comitesConPermisoMultas
     });
   } catch (err) {
     console.error('Error consultando mis permisos:', err);

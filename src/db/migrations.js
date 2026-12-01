@@ -106,6 +106,53 @@ export async function runMigrations() {
       );
     `);
     console.log('Tabla sugerencia_votos lista');
+
+    /* Auto-crear columna comite_origen en multa para trazabilidad de comité */
+    await pool.query(`
+      ALTER TABLE multa
+      ADD COLUMN IF NOT EXISTS comite_origen TEXT;
+    `);
+    console.log('Columna comite_origen en multa lista');
+
+    /* Auto-crear tabla biometric_tokens para sesión biométrica móvil segura */
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS biometric_tokens (
+        id SERIAL PRIMARY KEY,
+        id_dirigente INTEGER NOT NULL REFERENCES dirigente(id_dirigente) ON DELETE CASCADE,
+        token_hash TEXT NOT NULL UNIQUE,
+        device_name TEXT,
+        expires_at TIMESTAMP NOT NULL,
+        created_at TIMESTAMP DEFAULT NOW(),
+        last_used_at TIMESTAMP
+      );
+    `);
+    console.log('Tabla biometric_tokens lista');
+
+    /* Auto-crear tablas WebAuthn para passkeys / biometría web */
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS webauthn_credentials (
+        id SERIAL PRIMARY KEY,
+        id_dirigente INTEGER NOT NULL REFERENCES dirigente(id_dirigente) ON DELETE CASCADE,
+        credential_id TEXT NOT NULL UNIQUE,
+        public_key TEXT NOT NULL,
+        counter INTEGER NOT NULL DEFAULT 0,
+        device_type TEXT,
+        backed_up BOOLEAN NOT NULL DEFAULT false,
+        transports TEXT,
+        created_at TIMESTAMP DEFAULT NOW()
+      );
+    `);
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS webauthn_challenges (
+        id SERIAL PRIMARY KEY,
+        challenge TEXT NOT NULL UNIQUE,
+        id_dirigente INTEGER REFERENCES dirigente(id_dirigente) ON DELETE CASCADE,
+        type TEXT NOT NULL CHECK (type IN ('registration', 'authentication')),
+        expires_at TIMESTAMP NOT NULL,
+        created_at TIMESTAMP DEFAULT NOW()
+      );
+    `);
+    console.log('Tablas WebAuthn listas');
   } catch (err) {
     console.error('Error ejecutando migraciones:', err.message);
   }

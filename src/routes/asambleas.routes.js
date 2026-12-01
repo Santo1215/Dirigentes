@@ -9,13 +9,36 @@ router.get('/asambleas', async (req, res) => {
   try {
     const query = `
       SELECT a.*,
-             c.nombre AS encargado_nombre, c.apellido AS encargado_apellido,
+             c.nombre AS encargado_nombre, c.apellido AS encargado_apellido, c.foto AS encargado_foto,
              p.nombre AS pitar_nombre, p.apellido AS pitar_apellido, p.foto AS pitar_foto,
-             t.nombre AS tiempo_nombre, t.apellido AS tiempo_apellido, t.foto AS tiempo_foto
+             t.nombre AS tiempo_nombre, t.apellido AS tiempo_apellido, t.foto AS tiempo_foto,
+             COALESCE(cal.total_calificaciones, 0)::int AS total_calificaciones,
+             COALESCE(cal.total_calificaciones, 0)::int AS cantidad_calificaciones,
+             cal.promedio_estrellas,
+             cal.promedio_estrellas AS calificacion_promedio,
+             COALESCE(cal.calificaciones, '[]'::json) AS calificaciones
       FROM asamblea a
       LEFT JOIN dirigente c ON a.id_encargado = c.id_dirigente
       LEFT JOIN dirigente p ON a.id_encargado_pitar = p.id_dirigente
       LEFT JOIN dirigente t ON a.id_encargado_tiempo = t.id_dirigente
+      LEFT JOIN (
+        SELECT
+          ca.id_asamblea,
+          COUNT(ca.id_calificacion)::int AS total_calificaciones,
+          ROUND(AVG(ca.estrellas)::numeric, 1)::float AS promedio_estrellas,
+          json_agg(
+            json_build_object(
+              'id_calificacion', ca.id_calificacion,
+              'id_dirigente', ca.id_dirigente,
+              'estrellas', ca.estrellas::float
+            )
+            ORDER BY ca.fecha_registro DESC
+          ) AS calificaciones
+        FROM calificacion_asamblea ca
+        JOIN dirigente d ON ca.id_dirigente = d.id_dirigente
+        WHERE LOWER(TRIM(COALESCE(d.rol, ''))) NOT IN ('asesoría', 'asesoria')
+        GROUP BY ca.id_asamblea
+      ) cal ON cal.id_asamblea = a.id_asamblea
       ORDER BY a.fecha ASC
     `;
     const result = await pool.query(query);
@@ -95,7 +118,7 @@ router.get('/asambleas/:id/calificaciones', async (req, res) => {
     const result = await pool.query(
       `SELECT
          ca.id_calificacion,
-         ca.estrellas,
+         ca.estrellas::float AS estrellas,
          ca.resena,
          ca.fecha_registro,
          d.id_dirigente,
@@ -105,16 +128,17 @@ router.get('/asambleas/:id/calificaciones', async (req, res) => {
        FROM calificacion_asamblea ca
        JOIN dirigente d ON ca.id_dirigente = d.id_dirigente
        WHERE ca.id_asamblea = $1
-         AND LOWER(COALESCE(d.rol, '')) <> 'asesoría'
+         AND LOWER(TRIM(COALESCE(d.rol, ''))) NOT IN ('asesoría', 'asesoria')
        ORDER BY ca.fecha_registro DESC`,
       [id]
     );
 
-    const promedio = result.rows.length
-      ? (result.rows.reduce((acc, r) => acc + Number(r.estrellas), 0) / result.rows.length).toFixed(1)
+    const total = result.rows.length;
+    const promedio = total > 0
+      ? Number((result.rows.reduce((acc, r) => acc + Number(r.estrellas || 0), 0) / total).toFixed(1))
       : null;
 
-    res.json({ calificaciones: result.rows, promedio, total: result.rows.length });
+    res.json({ calificaciones: result.rows, promedio, total });
   } catch (err) {
     console.error('Error obteniendo calificaciones:', err);
     res.status(500).json({ error: 'Error al obtener calificaciones' });
@@ -153,10 +177,11 @@ router.post('/asambleas/:id/calificaciones', async (req, res) => {
   const { id } = req.params;
   const { id_dirigente, estrellas, resena } = req.body;
 
+  const estrellasNum = Number(estrellas);
   if (!id_dirigente) {
     return res.status(400).json({ error: 'id_dirigente es obligatorio' });
   }
-  if (!estrellas || estrellas < 0 || estrellas > 5) {
+  if (estrellas === undefined || estrellas === null || !Number.isFinite(estrellasNum) || estrellasNum < 0 || estrellasNum > 5) {
     return res.status(400).json({ error: 'Las estrellas deben ser un valor entre 0 y 5' });
   }
   if (!resena || !resena.trim()) {
